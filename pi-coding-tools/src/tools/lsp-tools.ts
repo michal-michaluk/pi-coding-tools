@@ -31,11 +31,17 @@ export function createLspTools(manager: LspManager, getConfig: (cwd: string) => 
 			"lsp_symbols needs a language server installed. If none is installed, it returns an install hint.",
 			"For a textual pattern across files, use grep instead. For exact cross-file resolution, use lsp_navigate.",
 		],
-		parameters: Type.Object({ path: Type.String({ description: "File path" }) }),
+		parameters: Type.Object({
+			path: Type.String({ description: "File path" }),
+			root: Type.Optional(
+				Type.String({ description: "Project root for the language server (default: current cwd). Pass when the file belongs to a different project/workspace." }),
+			),
+		}),
 		async execute(_id, params, _signal, _onUpdate, ctx) {
 			const cwd = (ctx as ExtensionContext).cwd;
+			const root = params.root ?? cwd;
 			try {
-				const { client } = await manager.getClientForFile(params.path, cwd, getConfig(cwd));
+				const { client } = await manager.getClientForFile(params.path, root, getConfig(cwd));
 				const syms = await client.documentSymbols(params.path);
 				return {
 					content: [{ type: "text" as const, text: formatSymbolTree(syms, params.path) }],
@@ -70,11 +76,15 @@ export function createLspTools(manager: LspManager, getConfig: (cwd: string) => 
 			path: Type.String({ description: "File path" }),
 			line: Type.Integer({ description: "Line number (1-based)" }),
 			character: Type.Integer({ description: "Column (0-based)" }),
+			root: Type.Optional(
+				Type.String({ description: "Project root for the language server (default: current cwd). Pass when the file belongs to a different project/workspace." }),
+			),
 		}),
 		async execute(_id, params, _signal, _onUpdate, ctx) {
 			const cwd = (ctx as ExtensionContext).cwd;
+			const root = params.root ?? cwd;
 			try {
-				const { client } = await manager.getClientForFile(params.path, cwd, getConfig(cwd));
+				const { client } = await manager.getClientForFile(params.path, root, getConfig(cwd));
 				const h = await client.hover(params.path, params.line, params.character);
 				return {
 					content: [{ type: "text" as const, text: formatHover(h) }],
@@ -112,21 +122,25 @@ export function createLspTools(manager: LspManager, getConfig: (cwd: string) => 
 			operation: StringEnum(["definition", "references"] as const, {
 				description: "definition = where it's defined; references = who uses it",
 			}),
+			root: Type.Optional(
+				Type.String({ description: "Project root for the language server (default: current cwd). Pass when the file belongs to a different project/workspace." }),
+			),
 		}),
 		async execute(_id, params, _signal, _onUpdate, ctx) {
 			const cwd = (ctx as ExtensionContext).cwd;
+			const root = params.root ?? cwd;
 			try {
-				const { client } = await manager.getClientForFile(params.path, cwd, getConfig(cwd));
+				const { client } = await manager.getClientForFile(params.path, root, getConfig(cwd));
 				if (params.operation === "definition") {
 					const r = await client.definition(params.path, params.line, params.character);
 					return {
-						content: [{ type: "text" as const, text: formatNavigate("definition", r, cwd) }],
+						content: [{ type: "text" as const, text: formatNavigate("definition", r, root) }],
 						details: { operation: "definition" } satisfies LspToolDetails,
 					};
 				}
 				const r = await client.references(params.path, params.line, params.character);
 				return {
-					content: [{ type: "text" as const, text: formatNavigate("references", r, cwd) }],
+					content: [{ type: "text" as const, text: formatNavigate("references", r, root) }],
 					details: { operation: "references" } satisfies LspToolDetails,
 				};
 			} catch (e) {

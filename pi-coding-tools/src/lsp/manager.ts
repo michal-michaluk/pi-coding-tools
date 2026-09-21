@@ -1,6 +1,6 @@
 import type { CodingToolsConfig } from "../config";
 import { LspClient } from "./client";
-import { resolveServerForFile, type ServerDef } from "./servers";
+import { notInstalledMessage, resolveServerForFile, type ServerDef } from "./servers";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 5 * 60_000;
 const DEFAULT_REAPER_INTERVAL_MS = 60_000;
@@ -19,7 +19,7 @@ export interface LspManagerOptions {
 }
 
 export class LspManager {
-	private readonly clients = new Map<string, Managed>(); // languageId → managed
+	private readonly clients = new Map<string, Managed>(); // `${languageId}\u0000${root}` → managed
 	private reaper: NodeJS.Timeout | null = null;
 	private disposed = false;
 	private readonly idleTimeoutMs: number;
@@ -42,12 +42,16 @@ export class LspManager {
 
 	private reapStale(): void {
 		const t = this.now();
-		for (const [lang, m] of this.clients) {
+		for (const [key, m] of this.clients) {
 			if (t - m.lastUsedAt > this.idleTimeoutMs) {
 				m.client.stop().catch(() => {});
-				this.clients.delete(lang);
+				this.clients.delete(key);
 			}
 		}
+	}
+
+	private keyFor(lang: string, root: string): string {
+		return `${lang}\u0000${root}`;
 	}
 
 	async getClientForFile(
@@ -60,15 +64,16 @@ export class LspManager {
 		if (!resolved) throw new Error(`No LSP server for ${path}`);
 		const { server, installed } = resolved;
 		if (!installed) {
-			throw new Error(`LSP server '${server.id}' not installed. Install: ${server.installHint}`);
+			throw new Error(notInstalledMessage(server));
 		}
 
 		const lang = server.languageId;
-		let m = this.clients.get(lang);
+		const key = this.keyFor(lang, root);
+		let m = this.clients.get(key);
 		if (m && !m.client.isAlive()) {
 			// 崩溃：驱逐，下方重建（重启一次）
 			await m.client.stop().catch(() => {});
-			this.clients.delete(lang);
+			this.clients.delete(key);
 			m = undefined;
 		}
 		if (!m) {
@@ -76,7 +81,7 @@ export class LspManager {
 			await client.start();
 			await client.initialize();
 			m = { client, server, lastUsedAt: this.now() };
-			this.clients.set(lang, m);
+			this.clients.set(key, m);
 		}
 		m.lastUsedAt = this.now();
 		return { client: m.client, server: m.server };

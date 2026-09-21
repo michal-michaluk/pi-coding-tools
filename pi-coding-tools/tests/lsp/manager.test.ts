@@ -65,7 +65,27 @@ describe("LspManager", () => {
 		const m = new LspManager({ clientFactory: factory });
 		await m.getClientForFile("/p/a.ts", "/p", undefined);
 		await m.getClientForFile("/p/b.ts", "/p", undefined);
-		expect(factory).toHaveBeenCalledTimes(1); // 同语言复用
+		expect(factory).toHaveBeenCalledTimes(1); // 同语言同 root 复用
+		await m.dispose();
+	});
+
+	it("creates one client per (language, root) pair", async () => {
+		const factory = vi.fn((root, server) => new FakeLspClient(root, server) as unknown as LspClient);
+		const m = new LspManager({ clientFactory: factory });
+		await m.getClientForFile("/a/x.ts", "/rootA", undefined);
+		await m.getClientForFile("/b/x.ts", "/rootB", undefined);
+		await m.getClientForFile("/a/y.ts", "/rootA", undefined); // 同 lang 同 root → 复用
+		expect(factory).toHaveBeenCalledTimes(2); // 两个不同 root 两个 client
+		expect(factory.mock.calls.map((c) => c[0])).toEqual(["/rootA", "/rootB"]);
+		await m.dispose();
+	});
+
+	it("spawns each client with cwd = its root", async () => {
+		const factory = vi.fn((root, server) => new FakeLspClient(root, server) as unknown as LspClient);
+		const m = new LspManager({ clientFactory: factory });
+		await m.getClientForFile("/a/x.ts", "/nested/crate", undefined);
+		const client = factory.mock.results[0].value as unknown as FakeLspClient;
+		expect(client.root).toBe("/nested/crate");
 		await m.dispose();
 	});
 
